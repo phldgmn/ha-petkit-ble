@@ -205,20 +205,33 @@ class PetkitBLECoordinator(ActiveBluetoothProcessorCoordinator[PetkitBLEData]):
             
             if not await self.ble_manager.connect_device(self.address):
                 raise UpdateFailed(f"Could not connect to device {self.address}")
-            
+
+            # Watch for HA re-discovering this device's advertisements so we can
+            # reconnect the instant it's back in range instead of relying purely
+            # on polling.
+            if hasattr(self.ble_manager, "start_advertisement_watch"):
+                self.ble_manager.start_advertisement_watch()
+
             # Start message consumer
             _LOGGER.info("Starting message consumer...")
             self._consumer_task = asyncio.create_task(
                 self.ble_manager.message_consumer(self.address, Constants.WRITE_UUID)
             )
             
+            # Allow BLE stack to stabilize after connection before subscribing to
+            # notifications. The fountain's own BLE stack routinely isn't ready to
+            # accept a notify-subscribe (CCCD write) the instant the physical link
+            # comes up — subscribing immediately loses that race in various ways
+            # (GATT error 133/129, "insufficient authorization", flat disconnects)
+            # depending on exact timing. This delay must happen BEFORE
+            # start_notifications, not after — a post-hoc sleep here does nothing
+            # for the subscribe call that already raced and lost.
+            _LOGGER.debug("Waiting for BLE stack to stabilize before subscribing...")
+            await asyncio.sleep(0.5)
+
             # Start notifications for device updates
             _LOGGER.info("Starting BLE notifications...")
             await self.ble_manager.start_notifications(self.address, Constants.READ_UUID)
-            
-            # Allow BLE stack to stabilize after connection
-            _LOGGER.debug("Waiting for BLE stack to stabilize...")
-            await asyncio.sleep(0.2)  # Reduced delay - Petkit devices disconnect quickly if idle
             
             # Verify client is actually ready for writes
             client = self.ble_manager.connected_devices.get(self.address)
@@ -332,7 +345,10 @@ class PetkitBLECoordinator(ActiveBluetoothProcessorCoordinator[PetkitBLEData]):
             self.entry.async_remove_update_listener(self.async_options_updated)
         except (ValueError, KeyError):
             pass  # Listener may not be registered or already removed
-        
+
+        if hasattr(self.ble_manager, "stop_advertisement_watch"):
+            self.ble_manager.stop_advertisement_watch()
+
         if self._consumer_task:
             self._consumer_task.cancel()
             try:
@@ -420,10 +436,20 @@ class PetkitBLECoordinator(ActiveBluetoothProcessorCoordinator[PetkitBLEData]):
             if hasattr(self.ble_manager, '_immediate_reconnect'):
                 self.ble_manager._immediate_reconnect = True
             
-            # Use the immediate reconnection loop
-            if hasattr(self.ble_manager, '_immediate_reconnection_loop'):
-                await self.ble_manager._immediate_reconnection_loop(self.address)
-                
+            # Use the immediate reconnection loop. Go through _schedule_reconnect
+            # rather than calling _immediate_reconnection_loop directly — it's the
+            # single gatekeeper that prevents this from racing a reconnect attempt
+            # already in flight from the disconnect callback or advertisement watcher.
+            if hasattr(self.ble_manager, '_schedule_reconnect'):
+                self.ble_manager._schedule_reconnect(self.address)
+
+                connected_event = getattr(self.ble_manager, '_connected_event', None)
+                if connected_event is not None:
+                    try:
+                        await asyncio.wait_for(connected_event.wait(), timeout=15.0)
+                    except asyncio.TimeoutError:
+                        pass
+
                 # If reconnected, restart message consumer
                 if self.address in self.ble_manager.connected_devices:
                     if self._consumer_task and not self._consumer_task.done():
