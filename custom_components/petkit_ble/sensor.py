@@ -113,9 +113,8 @@ class PetkitFilterPercentageSensor(PetkitSensorBase):
         """Return the filter percentage remaining."""
         raw_value = self.coordinator.current_data.get("status", {}).get("filter_percentage")
         if raw_value is not None:
-            # Convert from used percentage to remaining percentage
-            # If raw is 0.9 (0.9% used), return 99.1% remaining
-            return round(100 - raw_value, 1)
+            # Parser stores byte 10 / 100 = fraction of filter life remaining (0.0–1.0)
+            return round(raw_value * 100)
         return None
 
 class PetkitFilterTimeLeftSensor(PetkitSensorBase):
