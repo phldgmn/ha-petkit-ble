@@ -139,6 +139,12 @@ class HABluetoothAdapter:
             
             self.logger.debug(f"Device found in scan, establishing BLE connection...")
             
+            # Release any previous client before creating a new one. Each
+            # BleakClient owns a D-Bus connection (one file descriptor) that is
+            # only closed by disconnect(); dropping the reference leaks it.
+            if self._client is not None:
+                await self._close_client(self._client)
+
             # Use bleak-retry-connector directly with the BLE device
             from bleak import BleakClient
             self._client = await establish_connection(
@@ -183,6 +189,23 @@ class HABluetoothAdapter:
                 self._update_connection_status(ConnectionStatus.RECONNECTING, error_msg)
             
             return False
+
+    async def _close_client(self, client) -> None:
+        """Disconnect a client that is being discarded and free its resources.
+
+        bleak's BlueZ backend opens a dedicated D-Bus connection per BLE
+        session and closes it only in disconnect(), even when the peripheral
+        has already dropped the link. Discarding a client without calling
+        disconnect() therefore leaks one file descriptor per reconnect, which
+        eventually exhausts the Home Assistant process limit.
+        """
+        if self._client is client:
+            self._client = None
+        try:
+            async with asyncio.timeout(10):
+                await client.disconnect()
+        except Exception as err:
+            self.logger.debug(f"Error releasing stale BLE client: {err}")
 
     async def disconnect_device(self, address: str, trigger_reconnect: bool = False) -> bool:
         """Disconnect from device.
@@ -244,6 +267,7 @@ class HABluetoothAdapter:
                 if hasattr(client, 'is_connected') and not client.is_connected:
                     self.logger.warning(f"Client for {address} reports not connected, triggering immediate reconnection...")
                     del self.connected_devices[address]
+                    await self._close_client(client)
                     self._update_connection_status(ConnectionStatus.RECONNECTING, "Client disconnected during write")
                     # Trigger immediate reconnection
                     if self._immediate_reconnect:
@@ -264,8 +288,9 @@ class HABluetoothAdapter:
             error_msg = f"Write failed: {err}"
             self.logger.warning(f"Error writing to characteristic {characteristic_uuid}: {err}")
             # Mark as disconnected so reconnection will be attempted
-            if address in self.connected_devices:
-                del self.connected_devices[address]
+            client = self.connected_devices.pop(address, None)
+            if client is not None:
+                await self._close_client(client)
             self._update_connection_status(ConnectionStatus.RECONNECTING, error_msg)
             # Trigger immediate reconnection
             if self._immediate_reconnect:
