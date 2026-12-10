@@ -52,6 +52,11 @@ class PetkitSensorBase(CoordinatorEntity[PetkitBLECoordinator], SensorEntity):
         # Device info will be provided by the dynamic property
     
     @property
+    def available(self) -> bool:
+        """Unavailable until the first status packet, so startup defaults aren't recorded."""
+        return super().available and self.coordinator.device.status_received
+
+    @property
     def device_info(self) -> DeviceInfo:
         """Return device info dynamically."""
         # Use address as identifier if serial is not initialized yet
@@ -313,6 +318,11 @@ class PetkitConnectionStatusSensor(PetkitSensorBase):
     
     _attr_icon = "mdi:bluetooth-connect"
     
+    @property
+    def available(self) -> bool:
+        """Connection diagnostics stay available before the first status packet."""
+        return super(PetkitSensorBase, self).available
+
     def __init__(self, coordinator: PetkitBLECoordinator) -> None:
         """Initialize the connection status sensor."""
         super().__init__(coordinator)
@@ -331,6 +341,11 @@ class PetkitConnectionAttemptsSensor(PetkitSensorBase):
     _attr_state_class = SensorStateClass.MEASUREMENT
     _attr_entity_registry_enabled_default = False
     
+    @property
+    def available(self) -> bool:
+        """Connection diagnostics stay available before the first status packet."""
+        return super(PetkitSensorBase, self).available
+
     def __init__(self, coordinator: PetkitBLECoordinator) -> None:
         """Initialize the connection attempts sensor."""
         super().__init__(coordinator)
@@ -349,6 +364,11 @@ class PetkitLastSeenSensor(PetkitSensorBase):
     _attr_icon = "mdi:clock-check-outline"
     _attr_entity_registry_enabled_default = False
     
+    @property
+    def available(self) -> bool:
+        """Connection diagnostics stay available before the first status packet."""
+        return super(PetkitSensorBase, self).available
+
     def __init__(self, coordinator: PetkitBLECoordinator) -> None:
         """Initialize the last seen sensor."""
         super().__init__(coordinator)

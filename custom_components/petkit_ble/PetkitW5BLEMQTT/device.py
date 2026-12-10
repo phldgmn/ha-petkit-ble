@@ -19,6 +19,8 @@ class Device:
         self.device_type = 0
         self.type_code = 0
         self.rssi = 0
+        # False until the fountain sends its first full status packet
+        self.status_received = False
         # Connection tracking (will be set by BLEManager)
         self._ble_manager = None
         self._mac_readable = self.mac_readable
@@ -147,6 +149,8 @@ class Device:
 
     @status.setter
     def status(self, status_dict):
+        if "filter_time_left" in status_dict:  # only in the full status packet (cmd 230)
+            self.status_received = True
         for key, value in status_dict.items():
             attribute_name = f'_{key}'
             if hasattr(self, attribute_name):

@@ -41,6 +41,11 @@ class PetkitBinarySensorBase(CoordinatorEntity[PetkitBLECoordinator], BinarySens
         # Device info will be provided by the dynamic property
     
     @property
+    def available(self) -> bool:
+        """Unavailable until the first status packet, so startup defaults aren't recorded."""
+        return super().available and self.coordinator.device.status_received
+
+    @property
     def device_info(self) -> DeviceInfo:
         """Return device info dynamically."""
         device_id = self.coordinator.device.serial if self.coordinator.device.serial != "Uninitialized" else self.coordinator.address
